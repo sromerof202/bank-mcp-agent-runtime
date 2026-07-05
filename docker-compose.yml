@@ -1,0 +1,58 @@
+# Pinned project name so container/volume names stay stable regardless of the
+# folder name — this reuses the downloaded gemma3:4b volume across rebuilds.
+name: linqalpha-style-mcp-agent
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: linqalpha-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    # GPU acceleration. Requires the NVIDIA driver + (on Windows) Docker Desktop
+    # with the WSL2 backend. Falls back to CPU automatically if unavailable —
+    # comment out the `deploy` block to force CPU-only.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # One-shot init that pulls the model, then exits.
+  model-init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_started
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "sleep 3 && ollama pull ${OLLAMA_MODEL:-gemma3:4b}"]
+    restart: "no"
+
+  api:
+    build: .
+    container_name: linqalpha-api
+    ports:
+      - "8000:8000"
+    environment:
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma3:4b}
+      - SEC_USER_AGENT=${SEC_USER_AGENT:-linqalpha-style-mcp-agent (contact@example.com)}
+      - TRACE_DB_PATH=/data/traces.db
+    volumes:
+      - api_data:/data
+    depends_on:
+      ollama:
+        condition: service_started
+
+volumes:
+  ollama_models:
+  api_data:
